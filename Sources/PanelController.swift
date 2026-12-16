@@ -1,0 +1,151 @@
+enum DimStrategy: String, CaseIterable {
+    case keepLit   // pin brightness through the idle window; turn off at timeout
+    case skipDim   // jump straight to off when the system starts to dim
+    case system    // apply the chosen mode while lit; leave dim/off to macOS
+}
+
+protocol PanelSettings {
+    var enabled: Bool { get }
+    var brightness: Double { get }
+    var disableAuto: Bool { get }
+    var tolerance: Double { get }
+    var dimStrategy: DimStrategy { get }
+    var idleTimeout: Double { get }
+    var offTransition: Double { get }
+}
+
+extension PanelSettings {
+    var usesTimeout: Bool { enabled && dimStrategy == .keepLit }
+    var usesTolerance: Bool { enabled && !disableAuto }
+    var usesTransition: Bool {
+        enabled && (dimStrategy == .skipDim || (usesTimeout && idleTimeout > 0))
+    }
+}
+
+protocol PanelDevice: AnyObject {
+    func readBrightness() -> Double?
+    func writeBrightness(_ level: Double) -> Bool
+    func dimmingStep() -> Int
+    func backlightPowered() -> Bool?
+    func dimToStep(_ step: Int, period: Float) -> Bool
+    func turnOn() -> Bool
+    func turnOff(period: Float) -> Bool
+    func disconnect()
+}
+
+/// One polling cycle. The caller supplies elapsed idle time and schedules ticks.
+final class PanelController {
+    private let tb: PanelDevice
+    private let s: PanelSettings
+    private(set) var wasOffForIdle = false
+    private var offRequested = false
+    private var fadeUntilIdle = 0.0
+    private var wakeAttempts = 0
+    private var wakeAccepted = false
+    private let maxWakeAttempts = 3
+
+    init(device: PanelDevice, settings: PanelSettings) {
+        tb = device
+        s = settings
+    }
+
+    func resetIdle() {
+        wakeAttempts = 0
+        wakeAccepted = false
+        wasOffForIdle = false
+        offRequested = false
+        fadeUntilIdle = 0
+    }
+
+    func tick(idle: Double) {
+        guard s.enabled else { resetIdle(); return }
+        let step = tb.dimmingStep()
+        if s.usesTimeout && s.idleTimeout > 0 && idle >= s.idleTimeout {
+            wakeAttempts = 0
+            // A successful request is not proof of darkness. macOS may
+            // replace it with a dim transition during the same idle cycle.
+            let powered = tb.backlightPowered()
+            if powered == false || (step == 4 && (powered == nil || idle < fadeUntilIdle)) {
+                wasOffForIdle = true
+            } else {
+                // Never restart a fade after the deadline or after losing step 4.
+                let period = offRequested || wasOffForIdle || step == 2 ? 0 : s.offTransition
+                offRequested = true
+                let accepted = tb.turnOff(period: Float(period))
+                fadeUntilIdle = accepted ? idle + period : 0
+                wasOffForIdle = wasOffForIdle || accepted
+            }
+            return
+        }
+        if s.dimStrategy != .keepLit {
+            resetIdle()
+            // System-managed strategies never force power on.
+            if step == 2 && s.dimStrategy == .skipDim {
+                _ = tb.turnOff(period: Float(s.offTransition))
+            } else if step == 0 || step == 1 {
+                enforceBrightness()
+            } else if step != 2 && step != 4 {
+                invalidateConnection()
+            }
+            return
+        }
+
+        let leavingIdle = wasOffForIdle
+        wasOffForIdle = false
+        offRequested = false
+        fadeUntilIdle = 0
+        let powered = tb.backlightPowered()
+        let normalStep = step == 0 || step == 1
+
+        if wakeAttempts > 0 {
+            // Read back on the next poll. The driver can accept both calls
+            // before power actually changes. Missing telemetry is not "off".
+            let awake = normalStep && (powered ?? (wakeAccepted && step == 1))
+            if !awake {
+                requestWake()
+                return
+            }
+            wakeAttempts = 0
+        } else if leavingIdle || powered == false || step == 2 || step == 4
+                    || (step == 0 && powered == nil) {
+            requestWake()
+            return
+        } else if !normalStep {
+            invalidateConnection()
+            return
+        }
+        enforceBrightness()
+    }
+
+    private func requestWake() {
+        guard wakeAttempts < maxWakeAttempts else {
+            // Engine owns reconnection and validates the display again.
+            invalidateConnection()
+            return
+        }
+        wakeAttempts += 1
+        let stepOK = tb.dimToStep(1, period: 0)
+        // Do not short-circuit: power and dimming are independent.
+        let powerOK = tb.turnOn()
+        wakeAccepted = stepOK && powerOK
+        enforceBrightness()
+    }
+
+    private func invalidateConnection() {
+        resetIdle()
+        tb.disconnect()
+    }
+
+    /// disableAuto ON  -> pin to target every tick (overrides ambient auto-dimming).
+    /// disableAuto OFF -> floor clamp: raise only when below target (auto may go higher).
+    private func enforceBrightness() {
+        if s.disableAuto {
+            if !tb.writeBrightness(s.brightness) { invalidateConnection() }
+        } else {
+            guard let current = tb.readBrightness() else { invalidateConnection(); return }
+            if current < s.brightness - s.tolerance {
+                if !tb.writeBrightness(s.brightness) { invalidateConnection() }
+            }
+        }
+    }
+}

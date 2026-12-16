@@ -1,0 +1,39 @@
+# Build artifacts
+build/
+.versions/
+TouchBarPin.app/
+
+# Compiled tool binaries (sources are kept)
+Tools/probe
+Tools/makeicon
+Tools/windowshot
+
+# macOS / editor noise
+.DS_Store
+*.swp
+*~
+/releases/
+
+# Local configuration, diagnostics, signing material and IDE state
+.env
+.env.*
+*.log
+*.crash
+*.ips
+*.trace
+*.dSYM/
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.xcuserstate
+xcuserdata/
+.idea/
+.vscode/
+.swiftpm/
+.build/
+__pycache__/
+*.zip
+*.dmg

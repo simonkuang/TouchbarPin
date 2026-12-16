@@ -1,0 +1,297 @@
+// No AppKit, preferences, timers, private frameworks or physical panel.
+import Darwin
+
+final class Options: PanelSettings {
+    var enabled = true
+    var brightness = 0.4
+    var disableAuto = true
+    var tolerance = 0.01
+    var dimStrategy = DimStrategy.keepLit
+    var idleTimeout = 25.0
+    var offTransition = 0.0
+}
+
+final class Device: PanelDevice {
+    enum Action: Equatable {
+        case write(Double), dim(Int, Float), power, disconnect
+    }
+    var actions: [Action] = []
+    var level: Double? = 0.3
+    var powered: Bool?
+    func backlightPowered() -> Bool? { powered }
+    var step = 1
+    var succeeds = true
+    var acceptPower = true
+    var acceptStep = true
+    func readBrightness() -> Double? { level }
+    func writeBrightness(_ value: Double) -> Bool {
+        actions.append(.write(value))
+        return succeeds
+    }
+    func dimmingStep() -> Int { step }
+    func dimToStep(_ step: Int, period: Float) -> Bool {
+        actions.append(.dim(step, period))
+        if !acceptStep { return false }
+        if succeeds { self.step = step }
+        return succeeds
+    }
+    func turnOn() -> Bool { actions.append(.power); return succeeds && acceptPower }
+    func turnOff(period: Float) -> Bool { dimToStep(4, period: period) }
+    func disconnect() { actions.append(.disconnect) }
+}
+
+var checks = 0
+var failures = 0
+var requested = Set(CommandLine.arguments.dropFirst())
+func check(_ ok: Bool, _ message: String, line: Int = #line) {
+    checks += 1
+    if !ok { failures += 1; print("FAIL line \(line) — \(message)") }
+}
+func group(_ name: String, _ run: (Options, Device, PanelController) -> Void) {
+    guard CommandLine.arguments.count == 1 || CommandLine.arguments.dropFirst().contains(name) else { return }
+    requested.remove(name)
+    let settings = Options(), device = Device()
+    let before = checks
+    run(settings, device, PanelController(device: device, settings: settings))
+    print("\(name) — \(checks - before) checks")
+}
+
+group("brightness") { s, d, panel in
+    for mode in DimStrategy.allCases {
+        s.dimStrategy = mode
+        for step in [0, 1] {
+            d.step = step
+            d.actions = []
+            panel.tick(idle: 0)
+            let expected: [Device.Action] = step == 0 && mode == .keepLit
+                ? [.dim(1, 0), .power, .write(0.4)] : [.write(0.4)]
+            check(d.actions == expected, "fixed \(mode) step \(step) must write exactly once")
+        }
+    }
+    s.disableAuto = false
+    for tolerance in [0.005, 0.01, 0.02, 0.05] {
+        s.tolerance = tolerance
+        for step in [0, 1] {
+            for level in [0.8, s.brightness, s.brightness - tolerance, s.brightness - tolerance - 0.001] {
+                d.step = step
+                d.level = level
+                d.actions = []
+                panel.tick(idle: 0)
+                check(d.actions == (level < s.brightness - tolerance ? [.write(0.4)] : []), "floor \(level), tolerance \(tolerance)")
+            }
+        }
+    }
+}
+group("idle") { s, d, panel in
+    for timeout in [20.0, 25, 30, 45, 60, 120] {
+        s.idleTimeout = timeout
+        for duration in [0.0, 0.2, 0.5] {
+            s.offTransition = duration
+            d.actions = []
+            panel.tick(idle: timeout - 0.01)
+            check(d.actions == [.write(0.4)], "early off")
+            d.actions = []
+            panel.tick(idle: timeout)
+            panel.tick(idle: timeout + 1)
+            check(d.actions == [.dim(4, Float(duration))] && panel.wasOffForIdle, "off once at \(timeout)")
+            d.actions = []
+            panel.tick(idle: 1.2)
+            check(d.actions == [.dim(1, 0), .power, .write(0.4)] && !panel.wasOffForIdle, "late input detection")
+        }
+    }
+    s.idleTimeout = 0
+    d.actions = []
+    panel.tick(idle: 10000)
+    check(d.actions == [.write(0.4)], "never")
+}
+group("override") { s, d, panel in
+    s.idleTimeout = 60
+    s.offTransition = 0.5
+    panel.tick(idle: 59.9)
+    check(d.actions == [.write(0.4)], "keep lit before deadline")
+    d.actions = []
+    panel.tick(idle: 60)
+    check(d.actions == [.dim(4, 0.5)], "honor initial fade")
+    for tick in 601...750 {
+        // Simulate a late OS dim, an ambiguous transition, then a relight.
+        let override = [601: 2, 602: 0, 680: 1][tick]
+        if let step = override { d.step = step }
+        d.actions = []
+        panel.tick(idle: Double(tick) / 10)
+        check(d.actions == (override == nil ? [] : [.dim(4, 0)]), "override at tick \(tick)")
+    }
+    d.actions = []
+    panel.tick(idle: 0.2)
+    check(d.actions == [.dim(1, 0), .power, .write(0.4)], "wake on input")
+    d.actions = []
+    d.succeeds = false
+    panel.tick(idle: 60)
+    d.succeeds = true
+    panel.tick(idle: 60.1)
+    check(d.actions == [.dim(4, 0.5), .dim(4, 0)], "retry rejected request without fading")
+    panel.resetIdle()
+    d.step = 2
+    d.actions = []
+    panel.tick(idle: 60)
+    check(d.actions == [.dim(4, 0)], "skip fade if already dim at deadline")
+}
+group("power") { s, d, panel in
+    s.idleTimeout = 60
+    d.powered = true
+    panel.tick(idle: 60)
+    d.powered = false
+    panel.tick(idle: 60.1)
+    check(d.actions == [.dim(4, 0)], "confirmed power off")
+    d.powered = true // The OS restored power but the cached step still reads 4.
+    panel.tick(idle: 60.2)
+    check(d.actions == [.dim(4, 0), .dim(4, 0)], "retry when power returns at step 4")
+    d.powered = false
+    d.step = 0
+    d.actions = []
+    panel.tick(idle: 75)
+    check(d.actions.isEmpty, "do not disturb confirmed off panel at unknown step")
+    panel.tick(idle: 0)
+    d.actions = []
+    d.powered = true
+    s.offTransition = 0.5
+    panel.tick(idle: 60)
+    panel.tick(idle: 60.25)
+    check(d.actions == [.dim(4, 0.5)], "preserve configured fade")
+    panel.tick(idle: 60.6)
+    check(d.actions == [.dim(4, 0.5), .dim(4, 0)], "power still on after fade")
+}
+group("strategy") { s, d, panel in
+    for mode in [DimStrategy.system, .skipDim] {
+        s.dimStrategy = mode
+        for duration in [0.0, 0.2, 0.5] {
+            s.offTransition = duration
+            for step in [1, 2, 4] {
+                d.step = step
+                d.actions = []
+                panel.tick(idle: 200)
+                let expected: [Device.Action] = step == 1 ? [.write(0.4)] :
+                    (mode == .skipDim && step == 2 ? [.dim(4, Float(duration))] : [])
+                check(d.actions == expected, "\(mode), step \(step), duration \(duration)")
+            }
+        }
+    }
+}
+group("controls") { s, d, panel in
+    for mode in DimStrategy.allCases {
+        s.dimStrategy = mode
+        for timeout in [0.0, 25] {
+            s.idleTimeout = timeout
+            check(s.usesTimeout == (mode == .keepLit), "timeout availability")
+            check(s.usesTransition == (mode == .skipDim || (mode == .keepLit && timeout > 0)), "fade availability")
+        }
+    }
+    check(!s.usesTolerance, "fixed mode")
+    s.disableAuto = false
+    check(s.usesTolerance, "floor mode")
+    s.enabled = false
+    panel.tick(idle: 200)
+    panel.tick(idle: 0)
+    check(!s.usesTolerance && !s.usesTimeout && !s.usesTransition && d.actions.isEmpty, "disabled")
+}
+group("failure") { s, d, panel in
+    d.succeeds = false
+    panel.tick(idle: 30)
+    check(!panel.wasOffForIdle, "failed off should be retried")
+    d.actions = []
+    panel.tick(idle: 0)
+    check(d.actions == [.write(0.4), .disconnect], "write failure")
+    d.actions = []
+    d.level = nil
+    s.disableAuto = false
+    panel.tick(idle: 0)
+    check(d.actions == [.disconnect], "read failure")
+    d.actions = []
+    d.step = -1
+    panel.tick(idle: 0)
+    check(d.actions == [.disconnect], "missing step")
+}
+group("wake") { s, d, panel in
+    let wake: [Device.Action] = [.dim(1, 0), .power, .write(0.4)]
+    d.powered = false
+    for _ in 0..<3 {
+        d.actions = []
+        panel.tick(idle: 0)
+        check(d.actions == wake, "step 1 cannot prove power is on")
+    }
+    d.actions = []
+    panel.tick(idle: 0)
+    check(d.actions == [.disconnect], "rebuild connection after three unconfirmed wakes")
+    d.actions = []
+    d.powered = true
+    d.step = 0
+    panel.tick(idle: 0)
+    check(d.actions == [.write(0.4)], "lit step 0 needs no power cycling")
+
+    d.powered = nil
+    d.step = 4
+    d.actions = []
+    d.acceptStep = false
+    panel.tick(idle: 0)
+    check(d.actions == wake, "step refusal must not skip independent power request")
+    d.actions = []
+    d.acceptStep = true
+    d.acceptPower = false
+    panel.tick(idle: 0)
+    check(d.actions == wake, "retry rejected step")
+    d.actions = []
+    d.acceptPower = true
+    panel.tick(idle: 0)
+    check(d.actions == wake, "retry rejected power even if step 1")
+    d.actions = []
+    panel.tick(idle: 0)
+    check(d.actions == [.write(0.4)], "missing telemetry with acknowledged wake and step 1")
+
+    d.powered = false
+    d.actions = []
+    s.disableAuto = false
+    d.level = 0.75
+    panel.tick(idle: 0)
+    check(d.actions == [.dim(1, 0), .power], "wake without lowering a brighter panel")
+    d.powered = true
+    d.actions = []
+    panel.tick(idle: 0)
+    check(d.actions.isEmpty, "late power confirmation cancels retries")
+    d.powered = false
+    panel.tick(idle: 0)
+    d.actions = []
+    panel.tick(idle: 30)
+    check(d.actions.isEmpty, "idle timeout cancels pending wake")
+    for strategy in [DimStrategy.system, .skipDim] {
+        s.dimStrategy = strategy
+        d.step = 4
+        panel.tick(idle: 0)
+        check(d.actions.isEmpty, "leave power to system")
+    }
+    s.dimStrategy = .keepLit
+    panel.tick(idle: 0)
+    d.actions = []
+    s.enabled = false
+    panel.tick(idle: 0)
+    check(d.actions.isEmpty, "disable cancels pending wake")
+}
+
+group("status") { _, _, _ in
+    var st = EngineStatus(connected: true, step: 0, brightness: 0.33, powered: true)
+    check(st.phase == .active, "lit step zero")
+    st.powered = false
+    check(st.phase == .off, "power overrides step zero")
+    st.powered = true
+    st.brightness = nil
+    check(st.phase == .unavailable, "missing reading")
+    st.brightness = 0.33
+    for (step, expected) in [(1, EngineStatus.Phase.active), (2, .dimming), (4, .turningOff), (-1, .unavailable)] {
+        st.step = step
+        check(st.phase == expected, "status step \(step)")
+    }
+    st.step = 4
+    st.powered = nil
+    check(st.phase == .off, "fall back to step when power is unavailable")
+}
+print("\(checks) checks, \(failures) failures")
+if !requested.isEmpty { print("Unknown test group:", requested.sorted()); exit(2) }
+if checks == 0 || failures > 0 { exit(1) }
