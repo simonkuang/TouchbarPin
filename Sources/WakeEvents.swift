@@ -45,3 +45,14 @@ func nextIdleDelay(idle: Double, timeout: Double) -> Double? {
     guard idle.isFinite else { return nil }
     return [timeout, 30, 60, 60.5, 75].filter { $0 > idle && $0 > 0 }.min().map { $0 - idle }
 }
+
+struct ActivityTransition {
+    private var previous: Bool?
+    var idleConfirmed: Bool { previous == false }
+
+    mutating func returned(flags: UInt64) -> Bool {
+        let active = flags & 1 != 0 // kIOPMUserPresentActive
+        defer { previous = active }
+        return previous == false && active
+    }
+}

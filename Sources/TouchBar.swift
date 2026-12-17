@@ -197,13 +197,13 @@ final class TouchBar: PanelDevice {
     }
 
     // Separate from the cached reading service. The caller owns the notification.
-    func observeBacklight(port: IONotificationPortRef, callback: IOServiceInterestCallback) -> io_object_t {
+    func observeBacklight(port: IONotificationPortRef, context: UnsafeMutableRawPointer? = nil, callback: IOServiceInterestCallback) -> io_object_t {
         let service = findBacklight()
         guard service != 0 else { return 0 }
         defer { IOObjectRelease(service) }
         var token: io_object_t = 0
         guard IOServiceAddInterestNotification(port, service, kIOGeneralInterest,
-                                               callback, nil, &token) == KERN_SUCCESS else { return 0 }
+                                               callback, context, &token) == KERN_SUCCESS else { return 0 }
         return token
     }
 
@@ -227,5 +227,40 @@ final class TouchBar: PanelDevice {
             svc = IOIteratorNext(iter)
         }
         return 0
+    }
+}
+
+// A queued callback can outlive its service. Pass an opaque subscription number,
+// never a pointer to an object whose lifetime ends at disconnect.
+final class BacklightMonitor {
+    static let shared = BacklightMonitor()
+    private var port: IONotificationPortRef?
+    private var token: io_object_t = 0
+    private var generation = 0
+    private var handler: ((UInt32) -> Void)?
+    var registered: Bool { token != 0 }
+
+    func start(_ handler: @escaping (UInt32) -> Void) {
+        guard !registered else { return }
+        if port == nil {
+            port = IONotificationPortCreate(kIOMainPortDefault)
+            if let port { IONotificationPortSetDispatchQueue(port, .main) }
+        }
+        guard let port else { return }
+        generation += 1
+        self.handler = handler
+        token = TouchBar.shared.observeBacklight(port: port, context: UnsafeMutableRawPointer(bitPattern: generation)) {
+            context, _, message, _ in
+            let monitor = BacklightMonitor.shared
+            guard monitor.registered, Int(bitPattern: context) == monitor.generation else { return }
+            monitor.handler?(message)
+        }
+    }
+
+    func stop() {
+        generation += 1
+        handler = nil
+        if token != 0 { IOObjectRelease(token); token = 0 }
+        if let port { IONotificationPortDestroy(port); self.port = nil }
     }
 }

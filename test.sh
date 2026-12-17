@@ -17,3 +17,8 @@ fi
 mkdir -p build/tests
 swiftc -module-cache-path build/ModuleCache Sources/PanelController.swift Sources/EngineStatus.swift Sources/WakeEvents.swift Tests/main.swift -o build/tests/panel
 build/tests/panel "$@"
+if [[ $# == 0 || " $* " == *" wake "* || " $* " == *" power "* || " $* " == *" override "* ]]; then
+    swiftc -module-cache-path build/ModuleCache Sources/PanelController.swift Sources/EngineStatus.swift \
+        Sources/WakeEvents.swift Sources/Engine.swift Tests/Engine/main.swift -o build/tests/engine
+    build/tests/engine
+fi

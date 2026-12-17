@@ -16,6 +16,8 @@ FILES = """
 AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.md
+Docs/guard-flow.svg
+Docs/guard.md
 LICENSE
 README.md
 SECURITY.md
@@ -34,6 +36,7 @@ Sources/TouchBar.swift
 Sources/TouchBarPin-Bridging.h
 Sources/WakeEvents.swift
 Sources/main.swift
+Tests/Engine/main.swift
 Tests/Window/main.swift
 Tests/main.swift
 Tools/export_source.py

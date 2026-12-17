@@ -57,6 +57,36 @@ func group(_ name: String, _ run: (Options, Device, PanelController) -> Void) {
     print("\(name) — \(checks - before) checks")
 }
 
+group("wake") { s, d, panel in
+    s.idleTimeout = 30
+    var input = ActivityTransition()
+    check(!input.idleConfirmed, "no idle before first callback")
+    check(!input.returned(flags: 1), "initial active snapshot is not a wake")
+    for duration in [32.0, 59, 76.51, 600] {
+        for nativeOn in [false, true] {
+            check(!input.returned(flags: 2), "passive activity must not wake")
+            check(input.idleConfirmed, "idle callback enables timeout")
+            d.powered = true
+            d.step = 1
+            panel.tick(idle: 30)
+            d.powered = false
+            panel.tick(idle: duration)
+            d.actions = []
+            check(input.returned(flags: 3), "HID return independent of power and idle deadlines")
+            check(!input.idleConfirmed, "input cancels idle immediately")
+            if nativeOn { d.powered = true; d.step = 0 }
+            panel.tick(idle: 0.15, now: duration + 0.15)
+            let expected: [Device.Action] = nativeOn ? [.write(0.4)] : [.dim(1, 0), .power, .write(0.4)]
+            check(d.actions == expected, "respect native wake or restore after missing power event")
+            check(!input.idleConfirmed, "no idle before first callback")
+    check(!input.returned(flags: 1), "continuous typing does not retrigger")
+            d.powered = true
+            d.actions = []
+            for t in [0.26, 0.76, 1.51] { panel.tick(idle: 0.1, now: duration + t) }
+            check(d.actions == Array(repeating: .write(0.4), count: 3), "no blanking after new input")
+        }
+    }
+}
 group("brightness") { s, d, panel in
     for mode in DimStrategy.allCases {
         s.dimStrategy = mode
@@ -195,6 +225,10 @@ group("controls") { s, d, panel in
     check(!s.usesTolerance && !s.usesTimeout && !s.usesTransition && d.actions.isEmpty, "disabled")
 }
 group("failure") { s, d, panel in
+    for invalid in [Double.infinity, -1, Double.nan] {
+        panel.tick(idle: invalid)
+        check(d.actions.isEmpty, "invalid idle must not control power")
+    }
     d.succeeds = false
     panel.tick(idle: 30)
     check(!panel.wasOffForIdle, "failed off should be retried")

@@ -42,7 +42,7 @@ final class PanelController {
     private(set) var wasOffForIdle = false
     private var offRequested = false
     private var fadeUntilIdle = 0.0
-    var awaitingWake: Bool { wakeAttempts > 0 }
+    var needsVerification: Bool { wakeAttempts > 0 || offRequested || wasOffForIdle }
     private var wakeAttempts = 0
     private var wakeAccepted = false
     private var retryAfter = 0.0
@@ -61,8 +61,10 @@ final class PanelController {
         fadeUntilIdle = 0
     }
 
-    func tick(idle: Double, now: Double = ProcessInfo.processInfo.systemUptime) {
+    func tick(idle: Double, now: Double = ProcessInfo.processInfo.systemUptime,
+              confirmOff: () -> Bool = { true }) {
         guard s.enabled else { resetIdle(); return }
+        if s.usesTimeout && s.idleTimeout > 0 && (!idle.isFinite || idle < 0) { return }
         let step = tb.dimmingStep()
         if s.usesTimeout && s.idleTimeout > 0 && idle >= s.idleTimeout {
             wakeAttempts = 0
@@ -72,6 +74,8 @@ final class PanelController {
             if powered == false || (step == 4 && (powered == nil || idle < fadeUntilIdle)) {
                 wasOffForIdle = true
             } else {
+                // A power read can race the first keystroke. Check again at the write.
+                guard confirmOff() else { return }
                 // Never restart a fade after the deadline or after losing step 4.
                 let period = offRequested || wasOffForIdle || step == 2 ? 0 : s.offTransition
                 offRequested = true

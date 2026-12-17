@@ -1,5 +1,4 @@
 import AppKit
-import IOKit
 
 /// Workspace events and backlight power transitions drive the guard. No
 /// periodic brightness writes. All callbacks run on the main thread.
@@ -7,23 +6,28 @@ final class Engine {
     static let shared = Engine()
     private let tb = TouchBar.shared
     private let idle = IdleMonitor()
+    private let activity = ActivityMonitor()
+    private var recovery: Timer?
     private let s = Settings.shared
     private lazy var panel = PanelController(device: tb, settings: s)
-    private let events = WakeEvents(center: NSWorkspace.shared.notificationCenter)
-    private var port: IONotificationPortRef?
-    private var token: io_object_t = 0
+    private let events: WakeEvents
+    private let backlight = BacklightMonitor.shared
+    private let arm: (Timer, Double) -> Void
+    private let clock: () -> Double
+    private var generation = 0
     private var deadline: Timer?
     private var checks: [Timer] = []
     private var graceStart: Double?
     private var started = false
     private var active: Bool { started && s.enabled && !events.suspended }
-    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var now: Double { clock() }
     private var lastPropertyEvent: Double = -.infinity
     private var lastPowerEvent: Double = -.infinity
     private var lastWake = ""
     var wakeSummary: String {
-        let listener = token == 0 ? "背光事件未注册" : "背光事件已注册"
-        return lastWake + "\n" + listener
+        let listener = backlight.registered ? "背光事件已注册" : "背光事件未注册"
+        let input = activity.registered ? "活动事件已注册" : "活动事件未注册，定时熄屏暂停"
+        return lastWake + "\n" + listener + " · " + input
     }
 
     private var receipt = ProcessInfo.processInfo.environment["TOUCHBARPIN_RECEIPT"].flatMap(UUID.init(uuidString:))
@@ -44,7 +48,12 @@ final class Engine {
 
     var onStatus: ((EngineStatus) -> Void)?
 
-    private init() {
+    init(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+         arm: @escaping (Timer, Double) -> Void = { timer, _ in RunLoop.main.add(timer, forMode: .common) }) {
+        self.clock = clock
+        self.arm = arm
+        events = WakeEvents(center: center)
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged),
             name: Settings.changedNotification, object: nil)
@@ -68,6 +77,9 @@ final class Engine {
     }
 
     private func pause() {
+        generation += 1
+        activity.stop()
+        cancelRecovery()
         cancelChecks()
         deadline?.invalidate()
         deadline = nil
@@ -75,8 +87,7 @@ final class Engine {
         lastPowerEvent = -.infinity
         lastPropertyEvent = -.infinity
         panel.resetIdle()
-        if token != 0 { IOObjectRelease(token); token = 0 }
-        if let port { IONotificationPortDestroy(port); self.port = nil }
+        backlight.stop()
         tb.disconnect()
     }
 
@@ -85,36 +96,56 @@ final class Engine {
         handle(nil)
     }
 
-    private func observePower() {
-        guard token == 0 else { return }
-        if port == nil {
-            port = IONotificationPortCreate(kIOMainPortDefault)
-            if let port { IONotificationPortSetDispatchQueue(port, .main) }
+    private func cancelRecovery() {
+        recovery?.invalidate()
+        recovery = nil
+    }
+
+    // Input and backlight notifications can arrive in either order. Give the
+    // system one short opportunity to light the panel before reading power.
+    private func reconcile(_ reason: String) {
+        guard active, recovery == nil else { return }
+        cancelChecks()
+        deadline?.invalidate()
+        deadline = nil
+        recovery = once(0.15) { engine in
+            engine.recovery = nil
+            engine.handle(reason)
         }
-        guard let port else { return }
-        token = tb.observeBacklight(port: port) { _, _, message, _ in
-            let engine = Engine.shared
-            guard engine.active else { return }
+    }
+
+    private func observePower() {
+        guard !backlight.registered else { return }
+        let current = generation
+        backlight.start { [weak self] message in
+            guard let engine = self, engine.active, engine.generation == current else { return }
             switch message {
             case TBPoweredOn:
                 guard engine.now - engine.lastPowerEvent >= 0.25 else { return }
                 engine.lastPowerEvent = engine.now
-                engine.handle("背光上电")
+                if engine.panel.wasOffForIdle {
+                    engine.reconcile("背光上电")
+                } else {
+                    engine.handle("背光上电")
+                }
             case TBPropertyChange:
                 // An echoed write must not generate another unconditional write.
                 guard engine.now - engine.lastPropertyEvent >= 0.25 else { return }
                 engine.lastPropertyEvent = engine.now
                 let idle = engine.elapsedIdle()
                 if engine.panel.wasOffForIdle && idle < engine.s.idleTimeout {
-                    engine.handle("空闲恢复")
+                    engine.reconcile("空闲恢复")
                 } else if engine.tb.isConnected {
                     _ = engine.panel.checkWakeBrightness(idle: idle)
+                    if !engine.tb.isConnected {
+                        engine.scheduleChecks()
+                        engine.publishStatus()
+                    }
                 }
             case TBTerminated:
                 // Destroy the port only after the IOKit callback has returned.
-                let old = engine.token
                 DispatchQueue.main.async {
-                    guard engine.active, engine.token == old else { return }
+                    guard engine.active, engine.generation == current else { return }
                     engine.pause()
                     engine.handle("背光重连")
                 }
@@ -149,13 +180,19 @@ final class Engine {
             guard let self, self.active else { return }
             body(self)
         }
-        RunLoop.main.add(timer, forMode: .common)
+        arm(timer, delay)
         return timer
     }
 
     private func handle(_ reason: String?) {
         guard active else { return }
+        cancelRecovery()
         cancelChecks()
+        let current = generation
+        activity.start { [weak self] in
+            guard let self, self.generation == current else { return }
+            self.reconcile("用户恢复操作")
+        }
         let start = now
         tick()
         if let reason {
@@ -165,7 +202,7 @@ final class Engine {
         observePower()
         publishStatus()
         // Fixed budget per event. A verification never starts a new retry chain.
-        if reason != nil || panel.wasOffForIdle || panel.awaitingWake || !tb.isConnected {
+        if reason != nil || panel.needsVerification || !tb.isConnected {
             scheduleChecks()
         }
     }
@@ -184,16 +221,26 @@ final class Engine {
     private func tick() {
         deadline?.invalidate()
         deadline = nil
+        let connected = tb.isConnected || tb.connect()
+        // Connection setup can overlap the first input after idle.
         let seconds = elapsedIdle()
         if let delay = nextIdleDelay(idle: seconds, timeout: s.usesTimeout ? s.idleTimeout : 0) {
             deadline = once(max(delay, 0.1)) { engine in
                 engine.tick()
-                engine.scheduleChecks()
+                engine.observePower()
+                if engine.panel.needsVerification || !engine.tb.isConnected {
+                    engine.scheduleChecks()
+                }
                 engine.publishStatus()
             }
         }
-        guard tb.isConnected || tb.connect() else { return }
-        panel.tick(idle: seconds)
+        guard connected else { return }
+        // No forced timeout without an independent way to detect input.
+        panel.tick(idle: seconds, now: now, confirmOff: {
+            guard self.activity.idleConfirmed else { return false }
+            let fresh = self.elapsedIdle()
+            return fresh.isFinite && fresh >= self.s.idleTimeout
+        })
         if tb.isConnected { reportReady() }
     }
 
