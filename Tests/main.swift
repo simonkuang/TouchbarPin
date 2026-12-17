@@ -1,5 +1,6 @@
 // No AppKit, preferences, timers, private frameworks or physical panel.
 import Darwin
+import AppKit
 
 final class Options: PanelSettings {
     var enabled = true
@@ -210,16 +211,91 @@ group("failure") { s, d, panel in
     panel.tick(idle: 0)
     check(d.actions == [.disconnect], "missing step")
 }
+group("wake") { _, _, _ in
+    let center = NotificationCenter()
+    let events = WakeEvents(center: center)
+    var resumes = 0
+    var pauses = 0
+    events.onResume = { _ in resumes += 1 }
+    events.onSuspend = { pauses += 1 }
+    func post(_ name: Notification.Name) { center.post(name: name, object: nil) }
+    post(NSWorkspace.screensDidWakeNotification)
+    check(resumes == 1, "screen wake without prior sleep handled synchronously")
+    post(NSWorkspace.screensDidWakeNotification)
+    check(resumes == 1, "coalesce duplicate")
+    for screenFirst in [false, true] {
+        let before = resumes
+        post(NSWorkspace.willSleepNotification)
+        post(NSWorkspace.screensDidSleepNotification)
+        post(screenFirst ? NSWorkspace.screensDidWakeNotification : NSWorkspace.didWakeNotification)
+        check(resumes == before && events.suspended, "both sleep gates required")
+        post(screenFirst ? NSWorkspace.didWakeNotification : NSWorkspace.screensDidWakeNotification)
+        check(resumes == before + 1 && !events.suspended, "resume on last event")
+    }
+    post(NSWorkspace.sessionDidResignActiveNotification)
+    post(NSWorkspace.screensDidSleepNotification)
+    post(NSWorkspace.screensDidWakeNotification)
+    check(resumes == 3 && events.suspended, "inactive user stays suspended")
+    post(NSWorkspace.sessionDidBecomeActiveNotification)
+    check(resumes == 4 && pauses == 6, "resume active user")
+    check(nextIdleDelay(idle: 5, timeout: 25) == 20, "schedule idle deadline")
+    check(nextIdleDelay(idle: 30, timeout: 30) == 30, "check for concurrent system dim at 60")
+    check(nextIdleDelay(idle: 60, timeout: 30) == 0.5, "recheck power after system dim")
+    check(nextIdleDelay(idle: 75, timeout: 30) == nil, "no periodic idle checks")
+    check(nextIdleDelay(idle: 75, timeout: 120) == 45, "long timeout retained")
+}
+group("wake") { s, d, panel in
+    d.powered = true
+    d.step = 0
+    d.level = 0.85
+    let sample = panel.checkWakeBrightness(idle: 0)
+    check(sample?.level == 0.85 && d.actions == [.write(0.4)], "correct early system override without power commands")
+    d.actions = []
+    d.level = 0.401
+    _ = panel.checkWakeBrightness(idle: 0)
+    check(d.actions.isEmpty, "ignore quantization")
+    d.level = 0.9
+    for power: Bool? in [false, nil] {
+        d.powered = power
+        _ = panel.checkWakeBrightness(idle: 0)
+    }
+    d.powered = true
+    for step in [2, 4, -1] {
+        d.step = step
+        _ = panel.checkWakeBrightness(idle: 0)
+    }
+    d.step = 1
+    _ = panel.checkWakeBrightness(idle: s.idleTimeout)
+    s.disableAuto = false
+    _ = panel.checkWakeBrightness(idle: 0)
+    s.disableAuto = true
+    s.dimStrategy = .system
+    _ = panel.checkWakeBrightness(idle: 0)
+    s.dimStrategy = .keepLit
+    s.enabled = false
+    _ = panel.checkWakeBrightness(idle: 0)
+    check(d.actions.isEmpty, "extra samples respect power, timeout, mode and disable")
+}
 group("wake") { s, d, panel in
     let wake: [Device.Action] = [.dim(1, 0), .power, .write(0.4)]
     d.powered = false
-    for _ in 0..<3 {
-        d.actions = []
-        panel.tick(idle: 0)
-        check(d.actions == wake, "step 1 cannot prove power is on")
-    }
+    panel.tick(idle: 30)
     d.actions = []
+    d.powered = true
     panel.tick(idle: 0)
+    check(d.actions == [.write(0.4)], "system already restored power on input")
+    d.powered = false
+    for attempt in 0..<3 {
+        let time = Double(attempt) * 0.25
+        d.actions = []
+        panel.tick(idle: 0, now: time)
+        check(d.actions == wake, "step 1 cannot prove power is on")
+        d.actions = []
+        panel.tick(idle: 0, now: time + 0.1)
+        panel.tick(idle: 0, now: time + 0.2)
+        check(d.actions.isEmpty, "allow accepted wake to settle")
+    }
+    panel.tick(idle: 0, now: 0.75)
     check(d.actions == [.disconnect], "rebuild connection after three unconfirmed wakes")
     d.actions = []
     d.powered = true
@@ -276,6 +352,11 @@ group("wake") { s, d, panel in
 }
 
 group("status") { _, _, _ in
+    check([0.1, 1.1, 2.9, 0.01, 120.3].map { EngineStatus.idleText($0) }
+          == ["空闲 0s", "空闲 1s", "空闲 2s", "空闲 0s", "空闲 120s"], "elapsed time and input reset")
+    for value: Double? in [nil, -.infinity, .infinity, .nan, -1, Double.greatestFiniteMagnitude] {
+        check(EngineStatus.idleText(value) == "空闲 —", "invalid idle time")
+    }
     var st = EngineStatus(connected: true, step: 0, brightness: 0.33, powered: true)
     check(st.phase == .active, "lit step zero")
     st.powered = false

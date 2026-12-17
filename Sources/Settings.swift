@@ -36,7 +36,6 @@ final class Settings: PanelSettings {
         static let disableAuto = "disableAuto"
         static let dimStrategy = "dimStrategy"
         static let idleTimeout = "idleTimeout"
-        static let pollInterval = "pollInterval"
         static let tolerance = "tolerance"
         static let offTransition = "offTransition"
         static let showInMenuBar = "showInMenuBar"
@@ -50,7 +49,6 @@ final class Settings: PanelSettings {
             Key.disableAuto: true,
             Key.dimStrategy: DimStrategy.keepLit.rawValue,
             Key.idleTimeout: 45.0,
-            Key.pollInterval: 0.1,
             Key.tolerance: 0.01,
             Key.offTransition: 0.0,
             Key.showInMenuBar: true,
@@ -92,11 +90,6 @@ final class Settings: PanelSettings {
 
     // MARK: - Advanced
 
-    var pollInterval: Double {
-        get { min(max(d.double(forKey: Key.pollInterval), 0.05), 2.0) }
-        set { d.set(min(max(newValue, 0.05), 2.0), forKey: Key.pollInterval); notify() }
-    }
-
     var tolerance: Double {
         get { min(max(d.double(forKey: Key.tolerance), 0.001), 0.1) }
         set { d.set(min(max(newValue, 0.001), 0.1), forKey: Key.tolerance); notify() }
@@ -121,7 +114,6 @@ final class Settings: PanelSettings {
     }
 
     func resetAdvancedToDefaults() {
-        pollInterval = 0.1
         tolerance = 0.01
         offTransition = 0.0
     }

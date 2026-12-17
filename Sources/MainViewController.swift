@@ -10,11 +10,56 @@ final class MainViewController: NSViewController {
     private var container: NSView!
     private var activeView: NSView?
 
+    private let runtime = Theme.label("", size: 11, weight: .regular, color: .secondaryLabelColor)
+    private func refreshRuntime() {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "开发版"
+        let build = info?["TouchBarPinBuild"] as? String ?? "—"
+        runtime.stringValue = "守护\(Engine.shared.serviceState)  ·  v\(version) (\(build))  ·  PID \(getpid())"
+        runtime.toolTip = Bundle.main.bundlePath + "\n" + Engine.shared.wakeSummary
+    }
+
     private var phaseDot: NSView!
     private var phaseLabel: NSTextField!
     private var targetLabel: NSTextField!
     private var brightLabel: NSTextField!
     private var idleLabel: NSTextField!
+    private var idleTimer: Timer?
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard let window = view.window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(syncIdleClock),
+            name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        syncIdleClock()
+    }
+
+    override func viewDidDisappear() {
+        NotificationCenter.default.removeObserver(self,
+            name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        idleTimer?.invalidate()
+        idleTimer = nil
+        super.viewDidDisappear()
+    }
+
+    deinit { idleTimer?.invalidate() }
+
+    @objc private func syncIdleClock() {
+        let seconds = Engine.shared.displayedIdle
+        idleLabel.stringValue = EngineStatus.idleText(seconds)
+        guard seconds != nil, view.window?.occlusionState.contains(.visible) == true else {
+            idleTimer?.invalidate()
+            idleTimer = nil
+            return
+        }
+        guard idleTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            self?.syncIdleClock()
+        }
+        timer.tolerance = 0.1
+        idleTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
 
     override func loadView() {
         let root = NSStackView()
@@ -34,6 +79,8 @@ final class MainViewController: NSViewController {
 
         let statusBar = buildStatusBar()
         root.addArrangedSubview(statusBar)
+        root.addArrangedSubview(runtime)
+        refreshRuntime()
         statusBar.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
 
         addChild(generalTab)
@@ -133,12 +180,12 @@ final class MainViewController: NSViewController {
         phaseStack.addArrangedSubview(phaseLabel)
 
         targetLabel = Theme.label("", size: 12, weight: .medium, color: .labelColor)
-        brightLabel = Theme.label("实时亮度 —", size: 11, weight: .regular, color: .secondaryLabelColor)
+        brightLabel = Theme.label("采样亮度 —", size: 11, weight: .regular, color: .secondaryLabelColor)
         brightLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         idleLabel = Theme.label("空闲 —", size: 11, weight: .regular, color: .secondaryLabelColor)
         idleLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         idleLabel.alignment = .right
-        idleLabel.widthAnchor.constraint(equalToConstant: 62).isActive = true
+        idleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
 
         let row = NSStackView()
         row.orientation = .horizontal
@@ -202,17 +249,19 @@ final class MainViewController: NSViewController {
     }
 
     private func updateStatus(_ st: EngineStatus) {
+        refreshRuntime()
+        syncIdleClock()
         if !s.enabled {
             phaseDot.layer?.backgroundColor = NSColor.systemGray.cgColor
             phaseLabel.stringValue = "已停用"
-            brightLabel.stringValue = "实时亮度 —"
+            brightLabel.stringValue = "采样亮度 —"
             idleLabel.stringValue = "空闲 —"
             return
         }
         if !st.connected {
             phaseDot.layer?.backgroundColor = NSColor.systemRed.cgColor
             phaseLabel.stringValue = "未连接 Touch Bar"
-            brightLabel.stringValue = "实时亮度 —"
+            brightLabel.stringValue = "采样亮度 —"
             idleLabel.stringValue = "空闲 —"
             return
         }
@@ -229,14 +278,13 @@ final class MainViewController: NSViewController {
         phaseLabel.stringValue = phase
 
         if st.phase == .off {
-            brightLabel.stringValue = "实时亮度 —"
+            brightLabel.stringValue = "采样亮度 —"
         } else if st.phase == .dimming || st.phase == .turningOff {
-            brightLabel.stringValue = st.nits.map { "实时亮度 \(Int($0)) nits" } ?? "实时亮度 —"
+            brightLabel.stringValue = st.nits.map { "采样亮度 \(Int($0)) nits" } ?? "采样亮度 —"
         } else if let b = st.brightness {
             let pct = Int(round(b * 100))
-            if let n = st.nits { brightLabel.stringValue = "实时亮度 \(pct)% · \(Int(n)) nits" }
-            else { brightLabel.stringValue = "实时亮度 \(pct)%" }
-        } else { brightLabel.stringValue = "实时亮度 —" }
-        idleLabel.stringValue = "空闲 \(Int(st.idle))s"
+            if let n = st.nits { brightLabel.stringValue = "采样亮度 \(pct)% · \(Int(n)) nits" }
+            else { brightLabel.stringValue = "采样亮度 \(pct)%" }
+        } else { brightLabel.stringValue = "采样亮度 —" }
     }
 }

@@ -4,7 +4,10 @@ struct EngineStatus {
     var brightness: Double? = nil
     var nits: Double? = nil
     var powered: Bool? = nil
-    var idle: Double = 0
+    static func idleText(_ seconds: Double?) -> String {
+        guard let seconds, seconds >= 0, seconds < Double(Int.max) else { return "空闲 —" }
+        return "空闲 \(Int(seconds))s"
+    }
 
     enum Phase { case off, turningOff, dimming, active, unavailable }
 

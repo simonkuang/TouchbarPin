@@ -29,8 +29,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>TouchBarPin</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1.0</string>
-  <key>CFBundleVersion</key><string>2b5</string>
+  <key>CFBundleShortVersionString</key><string>1.1.1</string>
+  <key>BuildTime</key><integer>$(date +%s)</integer>
+  <key>TouchBarPinBuild</key><string>$(shasum -a 256 "$APP/Contents/MacOS/$BIN" | cut -c1-8)</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSUIElement</key><true/>
@@ -62,6 +64,22 @@ cp LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
+
+# A separate launch identity lets Finder run the updater while the guard is alive.
+payload="$APP"
+APP="$stage/release/TouchBarPin.app"
+mkdir -p "$APP/Contents/"{Helpers,MacOS,Resources}
+mv "$payload" "$APP/Contents/Helpers/"
+payload="$APP/Contents/Helpers/TouchBarPin.app"
+cp "$payload/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/"
+plist="$APP/Contents/Info.plist"
+cp "$payload/Contents/Info.plist" "$plist"
+plutil -replace CFBundleIdentifier -string local.touchbarpin.installer "$plist"
+plutil -replace CFBundleExecutable -string TouchBarPinInstaller "$plist"
+plutil -replace CFBundleDisplayName -string "TouchBar Pin 安装与更新" "$plist"
+swiftc -O -module-cache-path build/ModuleCache Tools/Update.swift -o "$APP/Contents/MacOS/TouchBarPinInstaller"
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 if [[ -e TouchBarPin.app ]]; then
   mv TouchBarPin.app "$stage/previous.app"

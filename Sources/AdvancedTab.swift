@@ -4,13 +4,11 @@ import ServiceManagement
 final class AdvancedTab: NSViewController {
     private let s = Settings.shared
 
-    private var pollPopup: NSPopUpButton!
     private var tolPopup: NSPopUpButton!
     private var transPopup: NSPopUpButton!
     private var loginSwitch: NSSwitch!
     private var resetButton: NSButton!
 
-    private let pollOptions: [(String, Double)] = [("0.1 秒（推荐）", 0.1), ("0.2 秒", 0.2), ("0.5 秒", 0.5), ("1.0 秒", 1.0)]
     private let tolOptions: [(String, Double)] = [("0.005（灵敏）", 0.005), ("0.01（推荐）", 0.01), ("0.02", 0.02), ("0.05（宽松）", 0.05)]
     private let transOptions: [(String, Double)] = [("瞬间（推荐）", 0.0), ("0.2 秒", 0.2), ("0.5 秒", 0.5)]
 
@@ -40,15 +38,6 @@ final class AdvancedTab: NSViewController {
     private func buildTimingCard() -> NSView {
         let (box, stack) = Theme.card()
         stack.addArrangedSubview(Theme.heading("响应参数"))
-
-        pollPopup = Theme.popup(items: pollOptions.map { $0.0 },
-                                selected: pollOptions.firstIndex { abs($0.1 - s.pollInterval) < 0.001 } ?? 0,
-                                target: self, action: #selector(pollChanged))
-        let r1 = Theme.row(title: "轮询间隔", subtitle: "越小响应越快、越能压制变暗；越大越省资源。", control: pollPopup)
-        stack.addArrangedSubview(r1)
-        r1.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Theme.pad).isActive = true
-
-        stack.addArrangedSubview(Theme.hSeparator())
 
         tolPopup = Theme.popup(items: tolOptions.map { $0.0 },
                                selected: tolOptions.firstIndex { abs($0.1 - s.tolerance) < 0.0001 } ?? 1,
@@ -102,7 +91,6 @@ final class AdvancedTab: NSViewController {
 
     // MARK: - Actions
 
-    @objc private func pollChanged() { s.pollInterval = pollOptions[pollPopup.indexOfSelectedItem].1 }
     @objc private func tolChanged() { s.tolerance = tolOptions[tolPopup.indexOfSelectedItem].1 }
     @objc private func transChanged() { s.offTransition = transOptions[transPopup.indexOfSelectedItem].1 }
 
@@ -139,14 +127,12 @@ final class AdvancedTab: NSViewController {
 
     func updateAvailability() {
         resetButton.isEnabled = s.enabled
-        pollPopup.isEnabled = s.enabled
         tolPopup.isEnabled = s.usesTolerance
         transPopup.isEnabled = s.usesTransition
     }
 
     func refresh() {
         updateAvailability()
-        pollPopup.selectItem(at: pollOptions.firstIndex { abs($0.1 - s.pollInterval) < 0.001 } ?? 0)
         tolPopup.selectItem(at: tolOptions.firstIndex { abs($0.1 - s.tolerance) < 0.0001 } ?? 1)
         transPopup.selectItem(at: transOptions.firstIndex { abs($0.1 - s.offTransition) < 0.001 } ?? 0)
         loginSwitch.state = loginEnabled() ? .on : .off

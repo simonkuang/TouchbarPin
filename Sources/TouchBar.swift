@@ -196,6 +196,17 @@ final class TouchBar: PanelDevice {
         return result?.takeRetainedValue()
     }
 
+    // Separate from the cached reading service. The caller owns the notification.
+    func observeBacklight(port: IONotificationPortRef, callback: IOServiceInterestCallback) -> io_object_t {
+        let service = findBacklight()
+        guard service != 0 else { return 0 }
+        defer { IOObjectRelease(service) }
+        var token: io_object_t = 0
+        guard IOServiceAddInterestNotification(port, service, kIOGeneralInterest,
+                                               callback, nil, &token) == KERN_SUCCESS else { return 0 }
+        return token
+    }
+
     private func findBacklight() -> io_service_t {
         var iter: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleARMBacklight"), &iter) == KERN_SUCCESS else { return 0 }

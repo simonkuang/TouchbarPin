@@ -32,10 +32,12 @@ Sources/Settings.swift
 Sources/Theme.swift
 Sources/TouchBar.swift
 Sources/TouchBarPin-Bridging.h
+Sources/WakeEvents.swift
 Sources/main.swift
 Tests/Window/main.swift
 Tests/main.swift
 Tools/export_source.py
+Tools/Update.swift
 Tools/icon_1024.png
 Tools/makeicon.swift
 Tools/probe.swift

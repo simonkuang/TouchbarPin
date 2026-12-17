@@ -38,13 +38,13 @@ build/probe
 | 文件 | 职责 |
 | --- | --- |
 | Sources/PanelController.swift | 独立的亮度、空闲、熄屏和唤醒决策 |
-| Sources/Engine.swift | 轮询、睡眠通知、重连和状态采样 |
+| Sources/Engine.swift | 事件处理、空闲检查、重连和状态采样 |
 | Sources/TouchBar.swift | 私有框架适配、显示类型校验和背光服务 |
 | Sources/IdleMonitor.swift | 取键鼠与 HID 空闲时间中的较小值 |
 | Sources/EngineStatus.swift | 将调光档位和电源读数映射到界面状态 |
 | Sources/AppDelegate.swift | 设置窗口、Dock 和菜单栏生命周期 |
 
-私有框架的调用约定可能随系统版本变化。调光档位 1 通常为点亮、2 为调暗、4 为熄屏，0 也可能出现在正常点亮期间。保持常亮时优先检查背光电源。对熄屏后重新上电的情况，先在短时间内复查，再回到用户选择的轮询间隔。
+私有框架的调用约定可能随系统版本变化。调光档位 1 通常为点亮、2 为调暗、4 为熄屏，0 也可能出现在正常点亮期间。保持常亮时优先检查背光电源。对熄屏后重新上电的情况，使用有限次复查和空闲时间节点检查。
 
 ## 提交前
 
