@@ -183,15 +183,15 @@ group("override") { s, d, panel in
     panel.tick(idle: 59.9)
     check(d.actions == [.write(0.4)], "keep lit before deadline")
     d.actions = []
-    panel.tick(idle: 60)
+    panel.tick(idle: 60, now: 60)
     check(d.actions == [.dim(4, 0.5)], "honor initial fade")
     for tick in 601...750 {
         // Simulate a late OS dim, an ambiguous transition, then a relight.
         let override = [601: 2, 602: 0, 680: 1][tick]
         if let step = override { d.step = step }
         d.actions = []
-        panel.tick(idle: Double(tick) / 10)
-        check(d.actions == (override == nil ? [] : [.dim(4, 0)]), "override at tick \(tick)")
+        panel.tick(idle: Double(tick) / 10, now: Double(tick) / 10)
+        check(d.actions.isEmpty, "override at tick \(tick)")
     }
     d.actions = []
     panel.tick(idle: 0.2, now: 0.2)
@@ -201,7 +201,7 @@ group("override") { s, d, panel in
     panel.tick(idle: 60)
     d.succeeds = true
     panel.tick(idle: 60.1)
-    check(d.actions == [.dim(4, 0.5), .dim(4, 0)], "retry rejected request without fading")
+    check(d.actions == [.dim(4, 0.5)], "do not repeat a rejected off request")
     panel.resetIdle()
     d.step = 2
     d.actions = []
@@ -216,9 +216,9 @@ group("power") { s, d, panel in
     panel.tick(idle: 60.1)
     check(d.actions == [.dim(4, 0)], "confirmed power off")
     d.powered = true // The OS restored power but the cached step still reads 4.
-    for t in [60.2, 60.204, 60.79] { panel.tick(idle: t, now: t) }
+    for t in [60.2, 60.204, 60.79, 62.19] { panel.tick(idle: t, now: t) }
     check(d.actions == [.dim(4, 0)] && panel.deferredOff != nil, "hold through power transition")
-    panel.tick(idle: 60.81, now: 60.81)
+    panel.tick(idle: 62.21, now: 62.21)
     check(d.actions == [.dim(4, 0), .dim(4, 0)], "retry when power returns at step 4")
     d.powered = false
     d.step = 0
@@ -235,7 +235,7 @@ group("power") { s, d, panel in
     panel.tick(idle: 60.25)
     check(d.actions == [.dim(4, 0.5)], "preserve configured fade")
     panel.tick(idle: 60.6)
-    check(d.actions == [.dim(4, 0.5), .dim(4, 0)], "power still on after fade")
+    check(d.actions == [.dim(4, 0.5)], "stale on sample after fade must not retrigger off")
 }
 group("power") { s, d, panel in
     s.dimStrategy = .skipDim
@@ -243,8 +243,39 @@ group("power") { s, d, panel in
     panel.powerDidRise(now: 60)
     panel.tick(idle: 60, now: 60.004)
     check(d.actions.isEmpty && panel.deferredOff != nil, "skipDim respects power event without telemetry")
-    panel.tick(idle: 60.61, now: 60.61, confirmOff: { false })
+    panel.tick(idle: 62.01, now: 62.01, confirmOff: { false })
     check(d.actions.isEmpty && panel.deferredOff == nil, "input vetoes deferred off")
+}
+group("power") { s, d, panel in
+    s.idleTimeout = 30
+    d.powered = true
+    panel.tick(idle: 30, now: 30)
+    for t in [60.0, 72.0] {
+        panel.powerDidRise(now: t)
+        d.step = 2
+        panel.tick(idle: t, now: t)
+        panel.tick(idle: t + 2.1, now: t + 2.1)
+    }
+    check(d.actions == [.dim(4, 0), .dim(4, 0)], "bound repeated system relights")
+}
+group("power") { s, d, panel in
+    s.dimStrategy = .skipDim
+    d.powered = true
+    for t in [60.0, 60.5, 61, 75] {
+        d.step = 2
+        panel.tick(idle: t, now: t)
+    }
+    check(d.actions.count == 1, "skipDim does not repeat on stale step")
+}
+group("power") { s, d, panel in
+    s.idleTimeout = 30
+    panel.tick(idle: 30, now: 30)
+    panel.tick(idle: 31, now: 31)
+    d.step = 2
+    panel.tick(idle: 60, now: 60)
+    check(d.actions.count == 1 && panel.deferredOff == 62, "missing power requires settle after leaving step 4")
+    panel.tick(idle: 62, now: 62)
+    check(d.actions.count == 2, "one corrective off after observed override")
 }
 group("strategy") { s, d, panel in
     for mode in [DimStrategy.system, .skipDim] {

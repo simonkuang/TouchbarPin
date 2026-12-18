@@ -64,7 +64,7 @@
 <text x="755" y="837" font-size="17" font-weight="600" fill="#44617a" text-anchor="middle">否 · 检查是否应恢复</text>
 <rect x="57" y="892" width="506" height="86" rx="14" stroke="#c5d2dd" stroke-width="1.6" fill="white"/>
 <text x="310" y="927" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">背光仍亮，且需要请求熄屏？</text>
-<text x="310" y="957" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">已关闭或正在按计划渐暗时不重复发令</text>
+<text x="310" y="957" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">已关闭或已请求熄屏时不重复发令</text>
 <rect x="637" y="892" width="506" height="86" rx="14" stroke="#c5d2dd" stroke-width="1.6" fill="white"/>
 <text x="890" y="927" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">背光已开且档位为 0 或 1？</text>
 <text x="890" y="957" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">优先看实际电源读数，档位或亮度不能单独证明上电</text>
@@ -85,8 +85,8 @@
 <path d="M1143 935H1170V1214H1144" stroke="#60768b" stroke-width="2" fill="none" marker-end="url(#tip)"/>
 <text x="1168" y="916" font-size="17" font-weight="600" fill="#44617a" text-anchor="middle">是</text>
 <rect x="57" y="1172" width="506" height="86" rx="14" stroke="#dbae6e" stroke-width="1.6" fill="#fff4df"/>
-<text x="310" y="1207" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">上电后至少等 0.6 秒再判断熄屏</text>
-<text x="310" y="1237" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">系统再次调暗时仍需重新确认空闲</text>
+<text x="310" y="1207" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">上电后至少等 2 秒再判断熄屏</text>
+<text x="310" y="1237" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">同一上电阶段只发一次，重新上电后复核空闲</text>
 <rect x="637" y="1172" width="506" height="86" rx="14" stroke="#69b7a5" stroke-width="1.6" fill="#e4f5ef"/>
 <text x="890" y="1207" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">仅应用亮度策略，不重复上电</text>
 <text x="890" y="1237" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">固定值临时写入，最低亮度保留更亮的值</text>

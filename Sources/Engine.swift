@@ -18,6 +18,7 @@ final class Engine {
     private var generation = 0
     private var deadline: Timer?
     private var checks: [Timer] = []
+    private var resumeUntil = -Double.infinity
     private var graceStart: Double?
     private var started = false
     private var active: Bool { started && s.enabled && !events.suspended }
@@ -65,12 +66,14 @@ final class Engine {
             name: Settings.changedNotification, object: nil)
         lock.changed = { [weak self] locked in
             guard let self, self.active else { return }
+            if !locked { self.resumeUntil = self.now + PanelController.settle }
             self.graceStart = locked ? nil : self.now
             self.handle(locked ? "进入锁屏" : "屏幕解锁")
         }
         events.onSuspend = { [weak self] in self?.pause() }
         events.onResume = { [weak self] reason in
             guard let self, self.active else { return }
+            self.resumeUntil = self.now + PanelController.settle
             self.graceStart = self.now
             self.handle(reason)
         }
@@ -94,6 +97,7 @@ final class Engine {
         cancelChecks()
         deadline?.invalidate()
         deadline = nil
+        resumeUntil = -.infinity
         graceStart = nil
         lastPowerEvent = -.infinity
         lastPropertyEvent = -.infinity
@@ -144,7 +148,7 @@ final class Engine {
                 // An echoed write must not generate another unconditional write.
                 guard engine.now - engine.lastPropertyEvent >= 0.25 else { return }
                 engine.lastPropertyEvent = engine.now
-                if engine.lock.isLocked {
+                if engine.lock.isLocked || engine.now < engine.resumeUntil {
                     if engine.tb.isConnected {
                         engine.panel.protectLockedPanel()
                         if !engine.tb.isConnected { engine.scheduleChecks() }
@@ -241,7 +245,12 @@ final class Engine {
         deadline?.invalidate()
         deadline = nil
         let connected = tb.isConnected || tb.connect()
-        if lock.isLocked {
+        let locked = lock.isLocked
+        if locked || now < resumeUntil {
+            // Let macOS finish restoring power. Only lift a confirmed lit panel.
+            if !locked {
+                deadline = once(max(0.1, resumeUntil - now)) { $0.handle("系统唤醒复查") }
+            }
             if connected {
                 panel.protectLockedPanel()
                 if tb.isConnected { reportReady() }

@@ -41,11 +41,12 @@ final class PanelController {
     private let s: PanelSettings
     private(set) var wasOffForIdle = false
     private var offRequested = false
-    private var fadeUntilIdle = 0.0
+    private var offCount = 0
+    private var sawOffStep = false
     var needsVerification: Bool { wakeAttempts > 0 || offRequested || wasOffForIdle }
     // Shared by notifications, deadlines, settings and verification callbacks.
     // The system can start a 0.5 s transition while we still see the old step.
-    private static let settle = 0.6
+    static let settle = 2.0
     private var lastPower: Bool?
     private var offAllowedAt = -Double.infinity
     private(set) var deferredOff: Double?
@@ -53,6 +54,8 @@ final class PanelController {
 
     func powerDidRise(now: Double) {
         offAllowedAt = now + Self.settle
+        offRequested = false
+        sawOffStep = false
     }
 
     private func mayTurnOff(now: Double) -> Bool {
@@ -77,7 +80,8 @@ final class PanelController {
         wakeAccepted = false
         wasOffForIdle = false
         offRequested = false
-        fadeUntilIdle = 0
+        offCount = 0
+        sawOffStep = false
     }
 
     func tick(idle: Double, now: Double = ProcessInfo.processInfo.systemUptime,
@@ -96,32 +100,37 @@ final class PanelController {
         }
         if s.usesTimeout && s.idleTimeout > 0 && (!idle.isFinite || idle < 0) { return }
         let step = tb.dimmingStep()
-        if s.usesTimeout && s.idleTimeout > 0 && idle >= s.idleTimeout {
+        let timedOut = s.usesTimeout && s.idleTimeout > 0 && idle >= s.idleTimeout
+        let skipDim = s.dimStrategy == .skipDim && step == 2
+        if timedOut || skipDim {
             wakeAttempts = 0
-            // A successful request is not proof of darkness. macOS may
-            // replace it with a dim transition during the same idle cycle.
-            if powered == false || (step == 4 && (powered == nil || idle < fadeUntilIdle)) {
-                wasOffForIdle = true
-            } else {
-                // A power read can race the first keystroke. Check again at the write.
-                guard mayTurnOff(now: now), confirmOff() else { return }
-                // Never restart a fade after the deadline or after losing step 4.
-                let period = offRequested || wasOffForIdle || step == 2 ? 0 : s.offTransition
-                offRequested = true
-                let accepted = tb.turnOff(period: Float(period))
-                fadeUntilIdle = accepted ? idle + period : 0
-                wasOffForIdle = wasOffForIdle || accepted
+            // A stale "on" sample or a completed fade is not a new power edge.
+            // If telemetry is missing, require an observed departure from step 4.
+            if powered == nil && sawOffStep && [0, 1, 2].contains(step) {
+                powerDidRise(now: now)
             }
+            sawOffStep = step == 4
+            if powered == false || (step == 4 && powered == nil) {
+                wasOffForIdle = true
+                return
+            }
+            // One request per power edge, at most one system relight per idle cycle.
+            guard !offRequested, offCount < 2, mayTurnOff(now: now), confirmOff() else { return }
+            let immediate = timedOut && (offCount > 0 || wasOffForIdle || step == 2)
+            offRequested = true
+            offCount += 1
+            let accepted = tb.turnOff(period: immediate ? 0 : Float(s.offTransition))
+            wasOffForIdle = wasOffForIdle || accepted
             return
         }
         if s.dimStrategy != .keepLit {
+            if s.dimStrategy == .skipDim && step == 4 && offRequested && idle >= 15 {
+                sawOffStep = true
+                return
+            }
             resetIdle()
-            // System-managed strategies never force power on.
-            if step == 2 && s.dimStrategy == .skipDim {
-                guard powered != false, mayTurnOff(now: now), confirmOff() else { return }
-                _ = tb.turnOff(period: Float(s.offTransition))
-            } else if step == 0 || step == 1 {
-                enforceBrightness()
+            if step == 0 || step == 1 {
+                if powered != false { enforceBrightness() }
             } else if step != 2 && step != 4 {
                 invalidateConnection()
             }
@@ -131,7 +140,8 @@ final class PanelController {
         let leavingIdle = wasOffForIdle
         wasOffForIdle = false
         offRequested = false
-        fadeUntilIdle = 0
+        offCount = 0
+        sawOffStep = false
         let normalStep = step == 0 || step == 1
 
         if wakeAttempts > 0 {

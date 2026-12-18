@@ -91,7 +91,9 @@ device.step = 2
 backlight.send?(TBPoweredOn)
 advance(60.51)
 check(device.power, "60.5 deadline respects power transition")
-advance(60.91)
+advance(61.99)
+check(device.power, "system has two seconds to settle")
+advance(62.3)
 check(!device.power, "system dim may restore power at 60")
 advance(100)
 check(!timers.contains { $0.timer.isValid }, "no timers after idle checks")
@@ -121,18 +123,18 @@ send(NSWorkspace.screensDidWakeNotification)
 advance(163)
 check(device.actions.isEmpty, "user switch cancels recovery")
 send(NSWorkspace.sessionDidBecomeActiveNotification)
-advance(165)
+advance(166.8)
 device.actions = []
 oldInput?()
 oldPower?(TBPoweredOn)
-advance(166)
+advance(167)
 check(device.actions.isEmpty, "callbacks from prior session ignored")
 device.failWrite = true
 backlight.send?(TBPropertyChange)
 check(!device.isConnected, "property write failure invalidates")
 device.canConnect = false
 let before = device.connects
-advance(169)
+advance(169.5)
 check(device.connects == before + 3, "bounded reconnect")
 device.canConnect = true
 device.failWrite = false
@@ -187,20 +189,25 @@ locks.post(name: ScreenLock.unlocked, object: nil)
 advance(355)
 check(device.actions.isEmpty, "unlock never bypasses user switch")
 send(NSWorkspace.sessionDidBecomeActiveNotification)
-check(device.actions == ["step","on","write"], "resume after unlock with fresh idle grace")
+check(device.actions.isEmpty, "session resume leaves power to macOS")
+advance(357.01)
+check(device.actions == ["step","on","write"], "resume after native grace")
 device.power = false
 device.actions = []
 locks.post(name: ScreenLock.locked, object: nil)
 advance(360)
 check(device.actions.isEmpty, "lock cancels pending power retries")
 locks.post(name: ScreenLock.unlocked, object: nil)
-check(device.actions == ["step","on","write"], "unlock immediately resumes normal policy")
+advance(361.99)
+check(device.actions.isEmpty, "unlock leaves power to macOS")
 advance(362)
+check(device.actions == ["step","on","write"], "unlock fallback after two seconds")
+advance(364)
 device.actions = []
 device.power = false
 device.canPower = false
 input()
-advance(365)
+advance(367)
 check(engine.waitingForPower && device.actions.filter { $0 == "on" }.count == 3, "stop after failed wake")
 device.actions = []
 input()
@@ -221,5 +228,20 @@ device.step = 1
 input()
 advance(404)
 check(device.power && !device.actions.contains("off"), "new input cancels deferred idle off")
+send(NSWorkspace.screensDidSleepNotification)
+device.actions = []
+device.power = false
+send(NSWorkspace.screensDidWakeNotification)
+advance(405)
+send(NSWorkspace.screensDidSleepNotification)
+advance(409)
+check(device.actions.isEmpty, "sleep cancels delayed resume")
+send(NSWorkspace.screensDidWakeNotification)
+advance(410)
+device.power = true
+device.step = 0
+backlight.send?(TBPoweredOn)
+advance(414)
+check(!device.actions.contains("on") && !device.actions.contains("off") && device.actions.contains("write"), "native resume uses brightness only")
 engine.stop()
 print("engine — \(count) checks")

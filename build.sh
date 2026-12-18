@@ -29,10 +29,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>TouchBarPin</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1.4</string>
+  <key>CFBundleShortVersionString</key><string>1.1.5</string>
   <key>BuildTime</key><integer>$(date +%s)</integer>
   <key>TouchBarPinBuild</key><string>$(shasum -a 256 "$APP/Contents/MacOS/$BIN" | cut -c1-8)</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSUIElement</key><true/>
