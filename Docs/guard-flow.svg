@@ -85,7 +85,7 @@
 <path d="M1143 935H1170V1214H1144" stroke="#60768b" stroke-width="2" fill="none" marker-end="url(#tip)"/>
 <text x="1168" y="916" font-size="17" font-weight="600" fill="#44617a" text-anchor="middle">是</text>
 <rect x="57" y="1172" width="506" height="86" rx="14" stroke="#dbae6e" stroke-width="1.6" fill="#fff4df"/>
-<text x="310" y="1207" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">按设置熄屏，保留电源复查</text>
+<text x="310" y="1207" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">上电后至少等 0.6 秒再判断熄屏</text>
 <text x="310" y="1237" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">系统再次调暗时仍需重新确认空闲</text>
 <rect x="637" y="1172" width="506" height="86" rx="14" stroke="#69b7a5" stroke-width="1.6" fill="#e4f5ef"/>
 <text x="890" y="1207" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">仅应用亮度策略，不重复上电</text>
@@ -94,5 +94,5 @@
 <path d="M890 1258V1292H720V1315" stroke="#60768b" stroke-width="2" fill="none" marker-end="url(#tip)"/>
 <rect x="58" y="1316" width="1084" height="86" rx="14" stroke="#8faeed" stroke-width="1.6" fill="#e8effd"/>
 <text x="600" y="1351" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">等待下一次事件或空闲节点</text>
-<text x="600" y="1381" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">按需在 0.26、0.76、1.51 秒复查。空闲节点包括设定超时以及 30、60、60.5、75 秒。</text>
+<text x="600" y="1381" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">按需在 0.56、1.13、1.70 秒复查。三次唤醒后仍确认断电，等待系统上电。</text>
 </g></svg>

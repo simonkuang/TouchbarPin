@@ -258,6 +258,12 @@ final class MainViewController: NSViewController {
             idleLabel.stringValue = "空闲 —"
             return
         }
+        if Engine.shared.waitingForPower {
+            phaseDot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            phaseLabel.stringValue = "请手动息屏几秒，再按键唤醒"
+            brightLabel.stringValue = "背光未上电"
+            return
+        }
         if !st.connected {
             phaseDot.layer?.backgroundColor = NSColor.systemRed.cgColor
             phaseLabel.stringValue = "未连接 Touch Bar"

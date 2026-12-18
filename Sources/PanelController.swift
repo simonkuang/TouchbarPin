@@ -43,6 +43,24 @@ final class PanelController {
     private var offRequested = false
     private var fadeUntilIdle = 0.0
     var needsVerification: Bool { wakeAttempts > 0 || offRequested || wasOffForIdle }
+    // Shared by notifications, deadlines, settings and verification callbacks.
+    // The system can start a 0.5 s transition while we still see the old step.
+    private static let settle = 0.6
+    private var lastPower: Bool?
+    private var offAllowedAt = -Double.infinity
+    private(set) var deferredOff: Double?
+    private(set) var waitingForPower = false
+
+    func powerDidRise(now: Double) {
+        offAllowedAt = now + Self.settle
+    }
+
+    private func mayTurnOff(now: Double) -> Bool {
+        guard now < offAllowedAt else { return true }
+        deferredOff = offAllowedAt
+        return false
+    }
+
     private var wakeAttempts = 0
     private var wakeAccepted = false
     private var retryAfter = 0.0
@@ -54,6 +72,7 @@ final class PanelController {
     }
 
     func resetIdle() {
+        deferredOff = nil
         wakeAttempts = 0
         wakeAccepted = false
         wasOffForIdle = false
@@ -63,19 +82,29 @@ final class PanelController {
 
     func tick(idle: Double, now: Double = ProcessInfo.processInfo.systemUptime,
               confirmOff: () -> Bool = { true }) {
+        deferredOff = nil
         guard s.enabled else { resetIdle(); return }
+        let powered = tb.backlightPowered()
+        if let powered {
+            if powered && lastPower == false { powerDidRise(now: now) }
+            lastPower = powered
+        }
+        // A fresh connection, activity edge or stale step is not proof of power.
+        if waitingForPower {
+            guard powered == true else { return }
+            waitingForPower = false
+        }
         if s.usesTimeout && s.idleTimeout > 0 && (!idle.isFinite || idle < 0) { return }
         let step = tb.dimmingStep()
         if s.usesTimeout && s.idleTimeout > 0 && idle >= s.idleTimeout {
             wakeAttempts = 0
             // A successful request is not proof of darkness. macOS may
             // replace it with a dim transition during the same idle cycle.
-            let powered = tb.backlightPowered()
             if powered == false || (step == 4 && (powered == nil || idle < fadeUntilIdle)) {
                 wasOffForIdle = true
             } else {
                 // A power read can race the first keystroke. Check again at the write.
-                guard confirmOff() else { return }
+                guard mayTurnOff(now: now), confirmOff() else { return }
                 // Never restart a fade after the deadline or after losing step 4.
                 let period = offRequested || wasOffForIdle || step == 2 ? 0 : s.offTransition
                 offRequested = true
@@ -89,6 +118,7 @@ final class PanelController {
             resetIdle()
             // System-managed strategies never force power on.
             if step == 2 && s.dimStrategy == .skipDim {
+                guard powered != false, mayTurnOff(now: now), confirmOff() else { return }
                 _ = tb.turnOff(period: Float(s.offTransition))
             } else if step == 0 || step == 1 {
                 enforceBrightness()
@@ -102,7 +132,6 @@ final class PanelController {
         wasOffForIdle = false
         offRequested = false
         fadeUntilIdle = 0
-        let powered = tb.backlightPowered()
         let normalStep = step == 0 || step == 1
 
         if wakeAttempts > 0 {
@@ -113,6 +142,12 @@ final class PanelController {
                 // Allow an accepted transition to settle across overlapping
                 // timer and workspace polls. Still check power on every poll.
                 if wakeAccepted && now < retryAfter { return }
+                if wakeAttempts >= maxWakeAttempts {
+                    waitingForPower = powered == false
+                    resetIdle()
+                    tb.disconnect()
+                    return
+                }
                 requestWake(now: now)
                 return
             }
@@ -153,22 +188,19 @@ final class PanelController {
     }
 
     private func requestWake(now: Double) {
-        guard wakeAttempts < maxWakeAttempts else {
-            // Engine owns reconnection and validates the display again.
-            invalidateConnection()
-            return
-        }
+        powerDidRise(now: now)
         wakeAttempts += 1
         let stepOK = tb.dimToStep(1, period: 0)
         // Do not short-circuit: power and dimming are independent.
         let powerOK = tb.turnOn()
         wakeAccepted = stepOK && powerOK
-        retryAfter = now + 0.25
+        retryAfter = now + 0.55
         enforceBrightness()
     }
 
     private func invalidateConnection() {
-        resetIdle()
+        // A failed brightness write must not renew the power request budget.
+        if wakeAttempts == 0 || waitingForPower { resetIdle() }
         tb.disconnect()
     }
 

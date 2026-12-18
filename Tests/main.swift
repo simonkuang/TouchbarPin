@@ -121,7 +121,7 @@ group("wake") { s, d, panel in
     check(!input.returned(flags: 1), "continuous typing does not retrigger")
             d.powered = true
             d.actions = []
-            for t in [0.26, 0.76, 1.51] { panel.tick(idle: 0.1, now: duration + t) }
+            for t in [0.56, 1.13, 1.70] { panel.tick(idle: 0.1, now: duration + t) }
             check(d.actions == Array(repeating: .write(0.4), count: 3), "no blanking after new input")
         }
     }
@@ -153,19 +153,22 @@ group("brightness") { s, d, panel in
     }
 }
 group("idle") { s, d, panel in
+    var clock = 0.0
     for timeout in [20.0, 25, 30, 45, 60, 120] {
         s.idleTimeout = timeout
         for duration in [0.0, 0.2, 0.5] {
             s.offTransition = duration
             d.actions = []
-            panel.tick(idle: timeout - 0.01)
+            clock += timeout
+            panel.tick(idle: timeout - 0.01, now: clock - 0.01)
             check(d.actions == [.write(0.4)], "early off")
             d.actions = []
-            panel.tick(idle: timeout)
-            panel.tick(idle: timeout + 1)
+            panel.tick(idle: timeout, now: clock)
+            panel.tick(idle: timeout + 1, now: clock + 1)
             check(d.actions == [.dim(4, Float(duration))] && panel.wasOffForIdle, "off once at \(timeout)")
             d.actions = []
-            panel.tick(idle: 1.2)
+            clock += 3
+            panel.tick(idle: 1.2, now: clock)
             check(d.actions == [.dim(1, 0), .power, .write(0.4)] && !panel.wasOffForIdle, "late input detection")
         }
     }
@@ -191,7 +194,7 @@ group("override") { s, d, panel in
         check(d.actions == (override == nil ? [] : [.dim(4, 0)]), "override at tick \(tick)")
     }
     d.actions = []
-    panel.tick(idle: 0.2)
+    panel.tick(idle: 0.2, now: 0.2)
     check(d.actions == [.dim(1, 0), .power, .write(0.4)], "wake on input")
     d.actions = []
     d.succeeds = false
@@ -213,7 +216,9 @@ group("power") { s, d, panel in
     panel.tick(idle: 60.1)
     check(d.actions == [.dim(4, 0)], "confirmed power off")
     d.powered = true // The OS restored power but the cached step still reads 4.
-    panel.tick(idle: 60.2)
+    for t in [60.2, 60.204, 60.79] { panel.tick(idle: t, now: t) }
+    check(d.actions == [.dim(4, 0)] && panel.deferredOff != nil, "hold through power transition")
+    panel.tick(idle: 60.81, now: 60.81)
     check(d.actions == [.dim(4, 0), .dim(4, 0)], "retry when power returns at step 4")
     d.powered = false
     d.step = 0
@@ -223,12 +228,23 @@ group("power") { s, d, panel in
     panel.tick(idle: 0)
     d.actions = []
     d.powered = true
+    panel.tick(idle: 0.1, now: 76)
+    d.actions = []
     s.offTransition = 0.5
     panel.tick(idle: 60)
     panel.tick(idle: 60.25)
     check(d.actions == [.dim(4, 0.5)], "preserve configured fade")
     panel.tick(idle: 60.6)
     check(d.actions == [.dim(4, 0.5), .dim(4, 0)], "power still on after fade")
+}
+group("power") { s, d, panel in
+    s.dimStrategy = .skipDim
+    d.step = 2
+    panel.powerDidRise(now: 60)
+    panel.tick(idle: 60, now: 60.004)
+    check(d.actions.isEmpty && panel.deferredOff != nil, "skipDim respects power event without telemetry")
+    panel.tick(idle: 60.61, now: 60.61, confirmOff: { false })
+    check(d.actions.isEmpty && panel.deferredOff == nil, "input vetoes deferred off")
 }
 group("strategy") { s, d, panel in
     for mode in [DimStrategy.system, .skipDim] {
@@ -359,22 +375,25 @@ group("wake") { s, d, panel in
     check(d.actions == [.write(0.4)], "system already restored power on input")
     d.powered = false
     for attempt in 0..<3 {
-        let time = Double(attempt) * 0.25
+        let time = Double(attempt) * 0.56
         d.actions = []
         panel.tick(idle: 0, now: time)
         check(d.actions == wake, "step 1 cannot prove power is on")
         d.actions = []
         panel.tick(idle: 0, now: time + 0.1)
-        panel.tick(idle: 0, now: time + 0.2)
+        panel.tick(idle: 0, now: time + 0.5)
         check(d.actions.isEmpty, "allow accepted wake to settle")
     }
-    panel.tick(idle: 0, now: 0.75)
+    panel.tick(idle: 0, now: 1.70)
     check(d.actions == [.disconnect], "rebuild connection after three unconfirmed wakes")
     d.actions = []
+    panel.resetIdle()
+    panel.tick(idle: 0, now: 31)
+    check(panel.waitingForPower && d.actions.isEmpty, "reconnect cannot restart failed wake")
     d.powered = true
     d.step = 0
     panel.tick(idle: 0)
-    check(d.actions == [.write(0.4)], "lit step 0 needs no power cycling")
+    check(!panel.waitingForPower && d.actions == [.write(0.4)], "lit step 0 needs no power cycling")
 
     d.powered = nil
     d.step = 4

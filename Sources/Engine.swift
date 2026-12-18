@@ -32,9 +32,11 @@ final class Engine {
     }
 
     private var receipt = ProcessInfo.processInfo.environment["TOUCHBARPIN_RECEIPT"].flatMap(UUID.init(uuidString:))
+    var waitingForPower: Bool { panel.waitingForPower }
     var serviceState: String {
         if !s.enabled { return "已停用" }
         if events.suspended { return "已暂停" }
+        if panel.waitingForPower { return "等待系统上电" }
         guard started else { return "已停止" }
         return tb.isConnected ? "运行中" : "等待连接"
     }
@@ -130,6 +132,7 @@ final class Engine {
             guard let engine = self, engine.active, engine.generation == current else { return }
             switch message {
             case TBPoweredOn:
+                engine.panel.powerDidRise(now: engine.now)
                 guard engine.now - engine.lastPowerEvent >= 0.25 else { return }
                 engine.lastPowerEvent = engine.now
                 if engine.panel.wasOffForIdle {
@@ -225,7 +228,7 @@ final class Engine {
 
     private func scheduleChecks() {
         cancelChecks()
-        for delay in [0.26, 0.76, 1.51] {
+        for delay in [0.56, 1.13, 1.70] {
             checks.append(once(delay) { engine in
                 engine.tick()
                 engine.observePower()
@@ -247,7 +250,19 @@ final class Engine {
         }
         // Connection setup can overlap the first input after idle.
         let seconds = elapsedIdle()
-        if let delay = nextIdleDelay(idle: seconds, timeout: s.usesTimeout ? s.idleTimeout : 0) {
+        if connected {
+            panel.tick(idle: seconds, now: now, confirmOff: {
+                guard self.activity.idleConfirmed, !self.lock.isLocked else { return false }
+                let fresh = self.elapsedIdle()
+                let limit = self.s.dimStrategy == .skipDim ? 15.0 : self.s.idleTimeout
+                return fresh.isFinite && fresh >= limit
+            })
+            if tb.isConnected { reportReady() }
+        }
+        // A delayed decision is only a new sample, never a queued power command.
+        let boundary = nextIdleDelay(idle: seconds, timeout: s.usesTimeout ? s.idleTimeout : 0)
+        let settle = connected ? panel.deferredOff.map { $0 - now } : nil
+        if let delay = [boundary, settle].compactMap({ $0 }).min() {
             deadline = once(max(delay, 0.1)) { engine in
                 engine.tick()
                 engine.observePower()
@@ -257,14 +272,6 @@ final class Engine {
                 engine.publishStatus()
             }
         }
-        guard connected else { return }
-        // No forced timeout without an independent way to detect input.
-        panel.tick(idle: seconds, now: now, confirmOff: {
-            guard self.activity.idleConfirmed, !self.lock.isLocked else { return false }
-            let fresh = self.elapsedIdle()
-            return fresh.isFinite && fresh >= self.s.idleTimeout
-        })
-        if tb.isConnected { reportReady() }
     }
 
     func refreshStatus() {

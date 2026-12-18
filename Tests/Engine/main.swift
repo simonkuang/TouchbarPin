@@ -50,7 +50,8 @@ final class TouchBar: PanelDevice {
     func backlightPowered() -> Bool? { duringRead?(); return power }
     func physicalNits() -> Double? { nil }
     func dimToStep(_ value: Int, period: Float) -> Bool { actions.append("step"); step = value; return true }
-    func turnOn() -> Bool { actions.append("on"); power = true; return true }
+    var canPower = true
+    func turnOn() -> Bool { actions.append("on"); power = canPower; return true }
     func turnOff(period: Float) -> Bool { actions.append("off"); power = false; step = 4; return true }
 }
 
@@ -88,7 +89,9 @@ advance(60)
 device.power = true
 device.step = 2
 backlight.send?(TBPoweredOn)
-advance(60.2)
+advance(60.51)
+check(device.power, "60.5 deadline respects power transition")
+advance(60.91)
 check(!device.power, "system dim may restore power at 60")
 advance(100)
 check(!timers.contains { $0.timer.isValid }, "no timers after idle checks")
@@ -192,5 +195,31 @@ advance(360)
 check(device.actions.isEmpty, "lock cancels pending power retries")
 locks.post(name: ScreenLock.unlocked, object: nil)
 check(device.actions == ["step","on","write"], "unlock immediately resumes normal policy")
+advance(362)
+device.actions = []
+device.power = false
+device.canPower = false
+input()
+advance(365)
+check(engine.waitingForPower && device.actions.filter { $0 == "on" }.count == 3, "stop after failed wake")
+device.actions = []
+input()
+advance(369)
+check(device.actions.isEmpty, "input cannot restart stalled power requests")
+device.power = true
+device.step = 1
+backlight.send?(TBPoweredOn)
+advance(370)
+check(!engine.waitingForPower && device.power, "native power restores policy")
+advance(401)
+device.power = true
+device.step = 2
+device.actions = []
+backlight.send?(TBPoweredOn)
+advance(401.2)
+device.step = 1
+input()
+advance(404)
+check(device.power && !device.actions.contains("off"), "new input cancels deferred idle off")
 engine.stop()
 print("engine — \(count) checks")
