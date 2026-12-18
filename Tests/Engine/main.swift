@@ -57,7 +57,9 @@ final class TouchBar: PanelDevice {
 var time = 0.0
 var timers: [(at: Double, timer: Timer)] = []
 let center = NotificationCenter()
-let engine = Engine(center: center, clock: { time }, arm: { timers.append((time + $1, $0)) })
+let locks = NotificationCenter()
+var snapshot: Bool? = false
+let engine = Engine(center: center, lockCenter: locks, lockSnapshot: { snapshot }, clock: { time }, arm: { timers.append((time + $1, $0)) })
 let device = TouchBar.shared, settings = Settings.shared, backlight = BacklightMonitor.shared
 var count = 0
 func check(_ value: Bool, _ reason: String) {
@@ -154,5 +156,41 @@ settings.enabled = true
 settings.change()
 advance(305)
 check(!device.actions.contains("off"), "no forced timeout if user activity API missing")
+ActivityMonitor.available = true
+settings.enabled = false
+settings.change()
+settings.enabled = true
+device.actions = []
+snapshot = true
+device.power = false
+device.step = 0
+settings.change()
+advance(310)
+check(device.actions.isEmpty, "lock snapshot protects cold launch without notification")
+snapshot = nil
+send(NSWorkspace.screensDidSleepNotification)
+locks.post(name: ScreenLock.locked, object: nil)
+send(NSWorkspace.screensDidWakeNotification)
+input()
+advance(350)
+check(device.actions.isEmpty, "locked wake and HID return never force power")
+device.power = true
+backlight.send?(TBPropertyChange)
+check(device.actions == ["write"], "dim but powered lock screen gets brightness only")
+device.actions = []
+device.power = false
+send(NSWorkspace.sessionDidResignActiveNotification)
+locks.post(name: ScreenLock.unlocked, object: nil)
+advance(355)
+check(device.actions.isEmpty, "unlock never bypasses user switch")
+send(NSWorkspace.sessionDidBecomeActiveNotification)
+check(device.actions == ["step","on","write"], "resume after unlock with fresh idle grace")
+device.power = false
+device.actions = []
+locks.post(name: ScreenLock.locked, object: nil)
+advance(360)
+check(device.actions.isEmpty, "lock cancels pending power retries")
+locks.post(name: ScreenLock.unlocked, object: nil)
+check(device.actions == ["step","on","write"], "unlock immediately resumes normal policy")
 engine.stop()
 print("engine — \(count) checks")

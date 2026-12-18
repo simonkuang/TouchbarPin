@@ -11,6 +11,7 @@ final class Engine {
     private let s = Settings.shared
     private lazy var panel = PanelController(device: tb, settings: s)
     private let events: WakeEvents
+    private let lock: ScreenLock
     private let backlight = BacklightMonitor.shared
     private let arm: (Timer, Double) -> Void
     private let clock: () -> Double
@@ -49,14 +50,22 @@ final class Engine {
     var onStatus: ((EngineStatus) -> Void)?
 
     init(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         lockCenter: NotificationCenter = DistributedNotificationCenter.default(),
+         lockSnapshot: @escaping () -> Bool? = ScreenLock.current,
          clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          arm: @escaping (Timer, Double) -> Void = { timer, _ in RunLoop.main.add(timer, forMode: .common) }) {
         self.clock = clock
         self.arm = arm
         events = WakeEvents(center: center)
+        lock = ScreenLock(center: lockCenter, snapshot: lockSnapshot)
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged),
             name: Settings.changedNotification, object: nil)
+        lock.changed = { [weak self] locked in
+            guard let self, self.active else { return }
+            self.graceStart = locked ? nil : self.now
+            self.handle(locked ? "进入锁屏" : "屏幕解锁")
+        }
         events.onSuspend = { [weak self] in self?.pause() }
         events.onResume = { [weak self] reason in
             guard let self, self.active else { return }
@@ -132,6 +141,13 @@ final class Engine {
                 // An echoed write must not generate another unconditional write.
                 guard engine.now - engine.lastPropertyEvent >= 0.25 else { return }
                 engine.lastPropertyEvent = engine.now
+                if engine.lock.isLocked {
+                    if engine.tb.isConnected {
+                        engine.panel.protectLockedPanel()
+                        if !engine.tb.isConnected { engine.scheduleChecks() }
+                    }
+                    return
+                }
                 let idle = engine.elapsedIdle()
                 if engine.panel.wasOffForIdle && idle < engine.s.idleTimeout {
                     engine.reconcile("空闲恢复")
@@ -222,6 +238,13 @@ final class Engine {
         deadline?.invalidate()
         deadline = nil
         let connected = tb.isConnected || tb.connect()
+        if lock.isLocked {
+            if connected {
+                panel.protectLockedPanel()
+                if tb.isConnected { reportReady() }
+            }
+            return
+        }
         // Connection setup can overlap the first input after idle.
         let seconds = elapsedIdle()
         if let delay = nextIdleDelay(idle: seconds, timeout: s.usesTimeout ? s.idleTimeout : 0) {
@@ -237,7 +260,7 @@ final class Engine {
         guard connected else { return }
         // No forced timeout without an independent way to detect input.
         panel.tick(idle: seconds, now: now, confirmOff: {
-            guard self.activity.idleConfirmed else { return false }
+            guard self.activity.idleConfirmed, !self.lock.isLocked else { return false }
             let fresh = self.elapsedIdle()
             return fresh.isFinite && fresh >= self.s.idleTimeout
         })

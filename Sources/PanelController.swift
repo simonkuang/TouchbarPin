@@ -128,6 +128,16 @@ final class PanelController {
         enforceBrightness()
     }
 
+    // At the lock screen macOS owns power and dimming. Only lift an already
+    // lit normal panel, never lower a brighter system setting.
+    func protectLockedPanel() {
+        resetIdle()
+        guard s.enabled, tb.backlightPowered() == true,
+              [0, 1].contains(tb.dimmingStep()), let current = tb.readBrightness(),
+              current < s.brightness - (s.disableAuto ? 0.005 : s.tolerance) else { return }
+        if !tb.writeBrightness(s.brightness) { invalidateConnection() }
+    }
+
     // Backlight property notifications must never issue power commands or advance retries.
     func checkWakeBrightness(idle: Double) -> (powered: Bool?, level: Double?)? {
         guard s.enabled, s.dimStrategy == .keepLit, !wasOffForIdle,

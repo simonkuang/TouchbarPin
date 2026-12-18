@@ -39,8 +39,12 @@
 <path d="M600 509V563" stroke="#60768b" stroke-width="2" fill="none" marker-end="url(#tip)"/>
 <text x="620" y="541" font-size="17" font-weight="600" fill="#44617a" text-anchor="middle">是</text>
 <rect x="391" y="564" width="418" height="86" rx="14" stroke="#c5d2dd" stroke-width="1.6" fill="white"/>
-<text x="600" y="599" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">读取当前空闲时间与策略</text>
+<text x="600" y="599" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">检查锁屏状态、空闲时间与策略</text>
 <text x="600" y="629" font-size="17" font-weight="400" fill="#355267" text-anchor="middle">系统唤醒后限制旧空闲时间的影响</text>
+<path d="M809 607H866" stroke="#60768b" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<rect x="867" y="564" width="286" height="86" rx="14" stroke="#8faeed" stroke-width="1.6" fill="#e8effd"/>
+<text x="1010" y="599" font-size="22" font-weight="600" text-anchor="middle">锁屏中或状态未知</text>
+<text x="1010" y="629" font-size="16" fill="#355267" text-anchor="middle">仅给已点亮的正常档位补亮</text>
 <path d="M391 607H350" stroke="#60768b" stroke-width="2" fill="none" marker-end="url(#tip)"/>
 <rect x="44" y="564" width="306" height="86" rx="14" stroke="#8faeed" stroke-width="1.6" fill="#e8effd"/>
 <text x="197" y="599" font-size="22" font-weight="600" fill="#142e48" text-anchor="middle">系统管理的两种策略</text>

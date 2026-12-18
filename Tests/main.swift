@@ -57,6 +57,45 @@ func group(_ name: String, _ run: (Options, Device, PanelController) -> Void) {
     print("\(name) — \(checks - before) checks")
 }
 
+group("wake") { _, _, _ in
+    let center = NotificationCenter()
+    var state: Bool?
+    let lock = ScreenLock(center: center, snapshot: { state })
+    check(lock.isLocked, "unavailable startup session defers power")
+    state = false
+    check(!lock.isLocked, "desktop snapshot")
+    center.post(name: ScreenLock.locked, object: nil)
+    check(lock.isLocked, "lock notification beats stale desktop snapshot")
+    state = nil
+    check(lock.isLocked, "unavailable snapshot retains lock")
+    center.post(name: ScreenLock.unlocked, object: nil)
+    check(!lock.isLocked, "unlock works without snapshot")
+    state = true
+    check(lock.isLocked, "detect missed lock from session")
+    state = false
+    check(!lock.isLocked, "detect missed unlock from session")
+}
+group("wake") { s, d, panel in
+    for mode in DimStrategy.allCases {
+        s.dimStrategy = mode
+        for fixed in [true, false] {
+            s.disableAuto = fixed
+            for power: Bool? in [true, false, nil] {
+                d.powered = power
+                for step in [0, 1, 2, 4, -1] {
+                    d.step = step
+                    for level: Double? in [nil, 0.1, 0.4, 0.8] {
+                        d.level = level
+                        d.actions = []
+                        panel.protectLockedPanel()
+                        let lift = power == true && [0, 1].contains(step) && level == 0.1
+                        check(d.actions == (lift ? [.write(0.4)] : []), "lock preserves power, step and brighter levels")
+                    }
+                }
+            }
+        }
+    }
+}
 group("wake") { s, d, panel in
     s.idleTimeout = 30
     var input = ActivityTransition()
